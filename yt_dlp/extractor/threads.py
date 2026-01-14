@@ -37,19 +37,24 @@ class ThreadsIE(InfoExtractor):
 
     def _extract_media_entries(self, webpage, video_id):
         formats, thumbnails = [], []
-        format_keys, thumb_urls = set(), set()
+        thumb_urls = set()
 
-        # Video formats
-        for video_versions in re.findall(
-                r'"video_versions"\s*:\s*(\[[^\]]+\])', webpage, flags=re.DOTALL):
-            for fmt in self._parse_json(video_versions, video_id, transform_source=js_to_json, fatal=False) or []:
+        video_matches = list(re.finditer(
+            r'"video_versions"\s*:\s*(\[[^\]]+\])', webpage, flags=re.DOTALL))
+        chosen_video_pos, next_video_start = None, None
+
+        # Pick the first video block on the page to avoid pulling comment videos
+        for idx, video_match in enumerate(video_matches):
+            format_keys, current_formats = set(), []
+            for fmt in self._parse_json(
+                    video_match.group(1), video_id, transform_source=js_to_json, fatal=False) or []:
                 url = fmt.get('url')
                 key = (fmt.get('type'), url)
                 if not url or key in format_keys:
                     continue
                 format_keys.add(key)
                 fmt_type = fmt.get('type') or fmt.get('id')
-                formats.append({
+                current_formats.append({
                     'url': url,
                     'format_id': str(fmt_type or ''),
                     'width': int_or_none(fmt.get('width')),
@@ -60,11 +65,19 @@ class ThreadsIE(InfoExtractor):
                     'ext': 'mp4',
                 })
 
-        # Thumbnails
-        for image_candidates in re.findall(
+            if current_formats:
+                formats = current_formats
+                chosen_video_pos = video_match.start()
+                if idx + 1 < len(video_matches):
+                    next_video_start = video_matches[idx + 1].start()
+                break
+
+        thumb_search_space = webpage if chosen_video_pos is None else webpage[chosen_video_pos:next_video_start]
+        for image_candidates in re.finditer(
                 r'"image_versions2"\s*:\s*{[^}]*"candidates"\s*:\s*(\[[^\]]+\])',
-                webpage, flags=re.DOTALL):
-            candidates = self._parse_json(image_candidates, video_id, transform_source=js_to_json, fatal=False) or []
+                thumb_search_space, flags=re.DOTALL):
+            candidates = self._parse_json(
+                image_candidates.group(1), video_id, transform_source=js_to_json, fatal=False) or []
             for thumb in candidates:
                 url = thumb.get('url')
                 if not url or url in thumb_urls:
@@ -75,6 +88,8 @@ class ThreadsIE(InfoExtractor):
                     'width': int_or_none(thumb.get('width')),
                     'height': int_or_none(thumb.get('height')),
                 })
+            if thumbnails:
+                break
 
         return formats, thumbnails
 
